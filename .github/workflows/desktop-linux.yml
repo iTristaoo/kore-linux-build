@@ -36,6 +36,8 @@ jobs:
       - name: Dependencias bun
         working-directory: Opencode/opencode-dev
         run: bun install --frozen-lockfile
+      - name: Arquivo exigido pelo script de versao
+        run: mkdir -p Opencode/opencode-dev/.github && touch Opencode/opencode-dev/.github/TEAM_MEMBERS
       - name: CLI do Kore (linux-x64)
         working-directory: Opencode/opencode-dev/packages/cli
         run: |

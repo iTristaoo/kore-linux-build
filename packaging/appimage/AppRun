@@ -36,4 +36,14 @@ export KORE_SHIM_LOG="$KORE_DIR/logs/shim.log"
 export PATH="$source_dir/usr/bin:$PATH"
 # AppImage-specific metadata must not let the stock desktop updater replace Kore.
 unset APPIMAGE APPDIR ARGV0
+# Warn (never block) when the host lacks shared libraries the bundled Electron needs.
+if [ -z "${KORE_SKIP_LIBCHECK:-}" ] && command -v ldd >/dev/null 2>&1 && [ -x "$KORE_DESKTOP_RUNTIME" ]; then
+    missing="$(LD_LIBRARY_PATH="$source_dir/usr/lib/electron" ldd "$KORE_DESKTOP_RUNTIME" 2>/dev/null | awk '/not found/ {print $1}' | sort -u | tr '\n' ' ')"
+    if [ -n "$missing" ]; then
+        echo "Kore: bibliotecas ausentes no sistema: $missing" >&2
+        echo "  Debian/Ubuntu: sudo apt install libgtk-3-0 libnss3 libasound2 libgbm1 libxss1 libxtst6" >&2
+        echo "  Fedora:        sudo dnf install gtk3 nss alsa-lib mesa-libgbm libXScrnSaver libXtst" >&2
+        echo "  Arch:          sudo pacman -S gtk3 nss alsa-lib libxss libxtst" >&2
+    fi
+fi
 exec "$source_dir/usr/bin/kore-setup" "$@"

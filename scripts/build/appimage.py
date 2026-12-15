@@ -154,15 +154,33 @@ def assemble(source: Path, output_dir: Path, cache: Path, inputs: dict, build: P
     for name, flag in [("kore-daemon", "--daemon"), ("kore-lane", "--lane"), ("kore-doctor", "--doctor")]:
         write_script(appdir / "usr/bin" / name,
                      'root="$(cd "$(dirname "$0")/../.." && pwd)"\n' + f'exec "$root/AppRun" {flag} "$@"\n')
+    # chrome-sandbox is not setuid in a user-owned AppImage, so Chromium needs unprivileged user
+    # namespaces. Some distros disable them (Debian sysctl, Ubuntu 24.04 AppArmor): fall back to
+    # --no-sandbox there instead of aborting at startup.
     write_script(appdir / "usr/bin/opencode-desktop-kore",
-                 'exec "$KORE_DESKTOP_RUNTIME" "$KORE_BUNDLE_ROOT/usr/lib/electron/resources/app" "$@"\n')
+                 'extra=()\n'
+                 'if ! unshare -Ur true >/dev/null 2>&1; then\n'
+                 '  echo "Kore: user namespaces indisponiveis; iniciando o desktop com --no-sandbox" >&2\n'
+                 '  extra=(--no-sandbox)\n'
+                 'fi\n'
+                 'exec "$KORE_DESKTOP_RUNTIME" "${extra[@]}" "$KORE_BUNDLE_ROOT/usr/lib/electron/resources/app" "$@"\n')
     for name in ["tor", "bwrap", "curl", "xdotool", "dbus-send", "pactl"]:
         binary = Path(shutil.which(name) or "")
         if not binary.is_file():
             raise RuntimeError(f"Ferramenta ausente no builder: {name}")
         target = binary.resolve()
+        # Prefer the host's own tool (other distros keep it in other paths, NixOS has no /usr/bin);
+        # the builder's path is only a last resort. Skip this bundle's own wrapper directory.
         write_script(appdir / "usr/bin" / name,
-                     f'exec "{target}" "$@"\n')
+                     'self="$(cd "$(dirname "$0")" && pwd)"\n'
+                     'IFS=:\n'
+                     f'for d in $PATH; do\n'
+                     f'  [ -n "$d" ] && [ "$(cd "$d" 2>/dev/null && pwd)" != "$self" ] && [ -x "$d/{name}" ] && exec "$d/{name}" "$@"\n'
+                     'done\n'
+                     'unset IFS\n'
+                     f'if [ -x "{target}" ]; then exec "{target}" "$@"; fi\n'
+                     f'echo "Kore: ferramenta ausente no sistema: {name} (instale o pacote correspondente)" >&2\n'
+                     'exit 127\n')
     shutil.copy2(packaging / "AppRun", appdir / "AppRun")
     (appdir / "AppRun").chmod(0o755)
     shutil.copy2(packaging / "kore.desktop", appdir / "kore.desktop")

@@ -1,0 +1,69 @@
+name: Desktop Linux (fork 1.0.19)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Dependencias do sistema
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y binutils bubblewrap curl dbus desktop-file-utils \
+            patchelf pulseaudio-utils squashfs-tools tor util-linux xdotool libfuse2t64 rpm
+      - name: Backend Python (PyInstaller)
+        run: |
+          python -m pip install -r requirements.txt 'pyinstaller==6.15.0'
+          python -c "import sys; sys.path.insert(0,'scripts/build'); from pathlib import Path; from backend import build_backend; build_backend(Path('.').resolve(), Path('dist').resolve())"
+          ls dist dist/KoreSetup | head -30
+      - name: Dependencias bun
+        working-directory: Opencode/opencode-dev
+        run: bun install --frozen-lockfile
+      - name: CLI do Kore (linux-x64)
+        working-directory: Opencode/opencode-dev/packages/cli
+        run: |
+          VERSION=$(python -c "import sys; sys.path.insert(0,'../../../../src'); from kore_common import VERSION; print(VERSION)")
+          ENGINE=$(grep -m1 -oP '^## v\K\d+\.\d+\.\d+' ../../CHANGELOG.md)
+          export OPENCODE_CHANNEL=dev OPENCODE_VERSION="$ENGINE-kore.$VERSION.9"
+          bun run script/build.ts --single --skip-install --outdir=dist-kore
+          ls dist-kore
+      - name: Backend dentro do desktop
+        run: |
+          D=Opencode/opencode-dev/packages/desktop/resources/kore-backend
+          mkdir -p "$D/bin"
+          cp -a dist/KoreSetup/. "$D/"
+          printf '#!/usr/bin/env bash\nexec "$(cd "$(dirname "$0")/.." && pwd)/KoreSetup" --daemon "$@"\n' > "$D/bin/kore-daemon"
+          chmod +x "$D/bin/kore-daemon"
+      - name: Build do desktop e AppImage
+        working-directory: Opencode/opencode-dev/packages/desktop
+        run: |
+          VERSION=$(python -c "import sys; sys.path.insert(0,'../../../../src'); from kore_common import VERSION; print(VERSION)")
+          export OPENCODE_CHANNEL=prod OPENCODE_VERSION="$VERSION"
+          bun run build
+          bunx electron-builder --linux AppImage --x64 --publish never --config electron-builder.config.ts
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kore-desktop-linux-fork
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            Opencode/opencode-dev/packages/desktop/dist/*.AppImage

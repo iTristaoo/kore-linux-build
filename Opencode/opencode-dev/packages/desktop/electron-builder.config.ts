@@ -136,6 +136,9 @@ const getBase = (appId: string): Configuration => {
         to: "kore",
         filter: ["Kore.exe", "default-jb.md"],
       },
+      ...(process.platform === "linux"
+        ? [{ from: "resources/kore-backend", to: "kore-backend" }]
+        : []),
       {
         from: "resources/marketplace",
         to: "marketplace",

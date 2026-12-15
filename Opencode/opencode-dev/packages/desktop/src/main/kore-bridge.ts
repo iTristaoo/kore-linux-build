@@ -79,6 +79,8 @@ function findDaemonCommand(): string | null {
     return findBundledKoreExe() || (existsSync(join(koreBaseDir(), "Kore.exe")) ? join(koreBaseDir(), "Kore.exe") : null)
   }
   const candidates = [
+    // AppImage/deb built by the Linux desktop workflow bundles the backend next to the app.
+    join(process.resourcesPath || "", "kore-backend", "bin", "kore-daemon"),
     join(homedir(), ".nix-profile", "bin", "kore-daemon"),
     "/run/current-system/sw/bin/kore-daemon",
   ]

@@ -1,0 +1,121 @@
+name: Desktop Windows (fork 1.0.19)
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+
+      - name: Instalar dependências Python
+        run: python -m pip install -r requirements.txt 'pyinstaller==6.15.0'
+
+      - name: Baixar usque.exe (WARP binário Windows)
+        run: python scripts/release/prepare_usque.py
+
+      - name: Baixar aether.exe
+        run: python scripts/release/prepare_aether.py --platform windows
+
+      - name: Backend Python (KoreEngine.exe via PyInstaller)
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          python -m PyInstaller --noconfirm --clean `
+            --distpath dist `
+            --workpath build/pyinstaller `
+            packaging/pyinstaller/Kore.spec
+
+      - name: flow-ast.exe (via PyInstaller)
+        run: |
+          python -m PyInstaller --noconfirm --onefile `
+            --name flow-ast `
+            --distpath dist `
+            --specpath build `
+            --workpath build/flow-ast `
+            scripts/build/flow_ast.py
+
+      - name: Dependências Bun
+        working-directory: Opencode/opencode-dev
+        run: bun install --frozen-lockfile
+
+      - name: Arquivo exigido pelo script de versão
+        shell: bash
+        run: mkdir -p Opencode/opencode-dev/.github && touch Opencode/opencode-dev/.github/TEAM_MEMBERS
+
+      - name: CLI do Kore (windows-x64)
+        working-directory: Opencode/opencode-dev/packages/cli
+        run: |
+          $VERSION = python -c "import sys; sys.path.insert(0,'../../../../src'); from kore_common import VERSION; print(VERSION)"
+          $ENGINE = (Select-String -LiteralPath '../../CHANGELOG.md' -Pattern '^## v(\d+\.\d+\.\d+)\s' | Select-Object -First 1).Matches[0].Groups[1].Value
+          $env:OPENCODE_CHANNEL = "dev"
+          $env:OPENCODE_VERSION = "$ENGINE-kore.$VERSION.9"
+          bun run script/build.ts --single --skip-install --outdir=dist-kore
+
+      - name: Preparar recursos do Desktop (backend + CLI + engine stub)
+        run: |
+          $root   = (Get-Location).Path
+          $desk   = "$root\Opencode\opencode-dev\packages\desktop\resources"
+
+          # KoreEngine → kore/Kore.exe
+          New-Item -ItemType Directory -Force -Path "$desk\kore" | Out-Null
+          Copy-Item -LiteralPath "dist\KoreEngine.exe" -Destination "$desk\kore\Kore.exe" -Force
+
+          # CLI binário + arquivo de versão
+          $cliBin = "$root\Opencode\opencode-dev\packages\cli\dist-kore\cli-windows-x64\bin\kore.exe"
+          Copy-Item -LiteralPath $cliBin -Destination "$desk\kore-cli.exe" -Force
+          $VERSION = python -c "import sys; sys.path.insert(0,'src'); from kore_common import VERSION; print(VERSION)"
+          [IO.File]::WriteAllText("$desk\kore-cli.version", $VERSION, [Text.UTF8Encoding]::new($false))
+
+          # flow-ast.exe
+          Copy-Item -LiteralPath "dist\flow-ast.exe" -Destination $desk -Force
+
+          # engine.zip stub (sem n8n; habilita build sem a funcionalidade de workflows)
+          $workflows = "$desk\workflows"
+          New-Item -ItemType Directory -Force -Path $workflows | Out-Null
+          python -c @"
+          import zipfile, json
+          from pathlib import Path
+          out = Path(r'$workflows') / 'engine.zip'
+          with zipfile.ZipFile(str(out), 'w', compression=zipfile.ZIP_STORED) as zf:
+              zf.writestr('links.json', json.dumps([]))
+          print('engine.zip stub criado em', out)
+          "@
+          Copy-Item -LiteralPath "scripts\build\link.cjs" -Destination "$workflows\" -Force
+
+          # node.exe (exigido pelo extraResources do electron-builder para workflows)
+          $nodePath = (Get-Command node).Source
+          Copy-Item -LiteralPath $nodePath -Destination "$workflows\node.exe" -Force
+
+      - name: Build do Desktop e instalador NSIS
+        working-directory: Opencode/opencode-dev/packages/desktop
+        run: |
+          $VERSION = python -c "import sys; sys.path.insert(0,'../../../../src'); from kore_common import VERSION; print(VERSION)"
+          $env:OPENCODE_CHANNEL = "prod"
+          $env:OPENCODE_VERSION = $VERSION
+          bun run build
+          bunx electron-builder --win nsis --x64 --publish never --config electron-builder.config.ts
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kore-desktop-windows-fork
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            Opencode/opencode-dev/packages/desktop/dist/*.exe
+            Opencode/opencode-dev/packages/desktop/dist/*.exe.blockmap
